@@ -21,6 +21,35 @@
 
 > В стоковые 2 МБ прошивка **не помещается**. На 8 МБ WitUnit Boot грузит сырой uImage с адреса `0x20000` — так и сделано. См. [docs/flash-layout.md](docs/flash-layout.md).
 
+### Карта флеш (W25Q64FV / S25FL064K, 8 МиБ, erase-блоки 64 КиБ)
+
+| Offset | End | Размер | MTD | Содержимое | В релизном `.bin`? |
+|---|---|---|---|---|---|
+| 0x000000 | 0x01C000 | 112 КБ | `u-boot` | WitUnit Boot 1.3.13 (вендорский, проприетарный) | нет |
+| 0x01C000 | 0x01D000 | 4 КБ | `sbi` | вендорский блок инфо о плате | нет |
+| 0x01D000 | 0x020000 | 12 КБ | `art` | Wi-Fi калибровка (ath9k EEPROM, MAC @ +0x202) + вендорские license-данные — уникально для устройства | нет |
+| 0x020000 | 0x1C0000 | 1.625 МБ | `kernel` | raw uImage: lzma(Linux 4.14.275 + DTB) — что WitUnit Boot грузит с 0x20000 | да |
+| 0x1C0000 | динамически | — | `rootfs` | squashfs (xz, блоки 256 КиБ), read-only корень | да |
+| след. граница 64 КиБ | 0x7A0000 | ~4.7 МБ | `rootfs_data` | JFFS2 overlay (настройки); поставляется пустым, preformatted (cleanmarker на каждый erase-блок) | да |
+| 0x7A0000 | 0x7F0000 | 320 КБ | `witunit-tail` | слоты WitUnit elog/config/config2/custom/DTB — остаются 0xFF | пусто |
+| 0x7F0000 | 0x800000 | 64 КБ | `art2` | вторая копия 4 КиБ CAL-блока, остальное 0xFF | нет |
+
+`rootfs` и `rootfs_data` — один DTS-раздел (0x1C0000..0x7A0000); парсер mtd OpenWrt делит его
+динамически: squashfs до его фактического конца, затем JFFS2 overlay со следующей границы 64 КиБ:
+
+```
+0x1C0000 ┌──────────────────────────────┐
+         │ squashfs (xz, read-only)     │
+         ├──────────────────────────────┤ ← следующая граница 64 КиБ после squashfs
+         │ JFFS2 overlay (rw, настройки)│
+0x7A0000 └──────────────────────────────┘
+```
+
+Релизные `.bin` — это ровно диапазон флеш **0x020000..0x7A0000** (7 864 320 байт):
+kernel + squashfs + preformatted пустой overlay — без бутлоадера и уникальных данных устройства
+(u-boot/sbi/art остаются из вашего стокового дампа; см. `tools/merge_stock.py`). SPI-шина: 25 МГц
+(`spi-max-frequency` в DTS); измеренная скорость чтения ≈ 1.5–2 МБ/с через mtdblock.
+
 ## Что внутри
 
 * Userspace OpenWrt 19.07.10 (busybox, netifd, dropbear, uhttpd, dnsmasq, hostapd/wpa_supplicant (`wpad-mini`), relayd, iw), ядро 4.14.275 с **ath9k и mac80211, вшитыми в ядро**.

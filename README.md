@@ -24,6 +24,35 @@ kernel tuned for 16 MB of RAM and a lightweight **custom web UI** instead of LuC
 > The firmware does **not** fit the stock 2 MB chip. On an 8 MB chip WitUnit Boot loads a raw uImage from
 > flash offset `0x20000`; that is what this firmware uses. See [docs/flash-layout.md](docs/flash-layout.md).
 
+### Flash map (W25Q64FV / S25FL064K, 8 MiB, 64 KiB erase blocks)
+
+| Offset | End | Size | MTD | Content | In release `.bin`? |
+|---|---|---|---|---|---|
+| 0x000000 | 0x01C000 | 112 KiB | `u-boot` | WitUnit Boot 1.3.13 (vendor, proprietary) | no |
+| 0x01C000 | 0x01D000 | 4 KiB | `sbi` | vendor board-info block | no |
+| 0x01D000 | 0x020000 | 12 KiB | `art` | Wi-Fi calibration (ath9k EEPROM, MAC @ +0x202) + vendor license data — unique per device | no |
+| 0x020000 | 0x1C0000 | 1.625 MiB | `kernel` | raw uImage: lzma(Linux 4.14.275 + DTB) — what WitUnit Boot loads from 0x20000 | yes |
+| 0x1C0000 | dynamic | — | `rootfs` | squashfs (xz, 256 KiB blocks), read-only root | yes |
+| next 64 KiB boundary | 0x7A0000 | ~4.7 MiB | `rootfs_data` | JFFS2 overlay (settings); shipped empty, pre-formatted (cleanmarker per erase block) | yes |
+| 0x7A0000 | 0x7F0000 | 320 KiB | `witunit-tail` | WitUnit elog/config/config2/custom/DTB slots — left at 0xFF | blank |
+| 0x7F0000 | 0x800000 | 64 KiB | `art2` | second copy of the 4 KiB CAL block, rest 0xFF | no |
+
+`rootfs` and `rootfs_data` are one DTS partition (0x1C0000..0x7A0000); OpenWrt's mtd parser splits
+them dynamically — squashfs up to its real size, then the JFFS2 overlay from the next 64 KiB boundary:
+
+```
+0x1C0000 ┌──────────────────────────────┐
+         │ squashfs (xz, read-only)     │
+         ├──────────────────────────────┤ ← next 64 KiB boundary after squashfs
+         │ JFFS2 overlay (rw, settings) │
+0x7A0000 └──────────────────────────────┘
+```
+
+The release `.bin` files are exactly the flash range **0x020000..0x7A0000** (7 864 320 bytes):
+kernel + squashfs + pre-formatted empty overlay — no bootloader and no device-unique data
+(u-boot/sbi/art stay in your stock dump; see `tools/merge_stock.py`). SPI bus: 25 MHz
+(`spi-max-frequency` in the DTS); measured read throughput ≈ 1.5–2 MB/s through mtdblock.
+
 ## What you get
 
 * OpenWrt 19.07.10 userspace (busybox, netifd, dropbear, uhttpd, dnsmasq, hostapd/wpa_supplicant (`wpad-mini`), relayd, iw), Linux 4.14.275 with **ath9k and mac80211 built into the kernel**.
