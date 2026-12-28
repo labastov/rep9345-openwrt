@@ -1,0 +1,44 @@
+diff --git a/main.c b/main.c
+index b3c13f7..d0b8aba 100644
+--- a/main.c
++++ b/main.c
+@@ -505,6 +505,22 @@ static void recv_bcast_packet(struct uloop_fd *fd, unsigned int events)
+ 		if (!pktlen)
+ 			break;
+ 
++		/*
++		 * The PACKET_RECV_TYPE mask includes PACKET_HOST (vendor drivers
++		 * mislabel RX frames), so this socket also sees unicast frames
++		 * addressed to the local host. Relay only broadcast/multicast
++		 * frames - same semantics as the original pkt_type filter.
++		 */
++		{
++			struct ether_header *eh = (struct ether_header *) pktbuf;
++
++			if (pktlen < (int) sizeof(*eh))
++				continue;
++			if (memcmp(eh->ether_dhost, "\xff\xff\xff\xff\xff\xff", ETH_ALEN) &&
++			    !(eh->ether_dhost[0] & 0x01))
++				continue;
++		}
++
+ 		if (!forward_bcast && !forward_dhcp)
+ 			continue;
+ 
+@@ -590,7 +606,15 @@ static int init_interface(struct relayd_interface *rif)
+ 	}
+ 
+ #ifdef PACKET_RECV_TYPE
+-	pkt_type = (1 << PACKET_BROADCAST) | (1 << PACKET_MULTICAST);
++	/*
++	 * Some vendor WiFi drivers leave skb->pkt_type at PACKET_HOST for
++	 * received frames instead of marking them PACKET_BROADCAST /
++	 * PACKET_MULTICAST. With a BROADCAST|MULTICAST-only mask the kernel
++	 * then drops every frame on this socket. Accept PACKET_HOST as well
++	 * and filter unicast frames by destination MAC in recv_bcast_packet()
++	 * to keep the original "relay broadcasts only" semantics.
++	 */
++	pkt_type = (1 << PACKET_HOST) | (1 << PACKET_BROADCAST) | (1 << PACKET_MULTICAST);
+ 	setsockopt(fd, SOL_PACKET, PACKET_RECV_TYPE, &pkt_type, sizeof(pkt_type));
+ #endif
+ 
